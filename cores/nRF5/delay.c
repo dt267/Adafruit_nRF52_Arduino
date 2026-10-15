@@ -25,9 +25,20 @@
 extern "C" {
 #endif
 
+// The 32-bit tick wraps at 2^32 ticks = 4,194,304,000 ms (1024 Hz), not 2^32 ms; folding in the
+// tick overflow count makes millis() wrap at 2^32 so uint32 subtraction across the wrap stays exact.
+_Static_assert((((uint64_t)1 << 32) * 1000) % configTICK_RATE_HZ == 0, "tick wrap must be a whole number of ms");
+#define TICK_WRAP_MS  ((uint32_t)((((uint64_t)1 << 32) * 1000) / configTICK_RATE_HZ))
+
 uint32_t millis( void )
 {
-  return tick2ms(xTaskGetTickCount());
+  TimeOut_t t;
+  // Masks the tick ISR so overflow count and tick count are read as a pair; safe from ISR context too
+  uint32_t isrstate = portSET_INTERRUPT_MASK_FROM_ISR();
+  vTaskInternalSetTimeOutState(&t);
+  portCLEAR_INTERRUPT_MASK_FROM_ISR(isrstate);
+
+  return (uint32_t)t.xOverflowCount * TICK_WRAP_MS + (uint32_t)tick2ms(t.xTimeOnEntering);
 }
 
 void delay( uint32_t ms )
