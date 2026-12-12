@@ -67,6 +67,11 @@ class TwoWire : public Stream
 
   private:
 #if defined(NRF52) || defined(NRF52_SERIES)
+    bool busReady(void);
+    bool busClear(void);
+    bool waitEvent(volatile uint32_t * event, bool orError);
+    void abortTransfer(void);
+
     NRF_TWIM_Type * _p_twim;
     NRF_TWIS_Type * _p_twis;
 #else
