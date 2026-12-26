@@ -67,6 +67,20 @@ static flash_cache_t _cache =
   .cache_buf  = _cache_buffer
 };
 
+// Each filesystem locks itself, but all of them on internal flash go through this one cache.
+static StaticSemaphore_t _mutex_storage;
+static SemaphoreHandle_t _mutex = NULL;
+
+static void cache_lock (void) {
+  // The first call mounts a filesystem in setup(), before another task can have one
+  if ( _mutex == NULL ) _mutex = xSemaphoreCreateMutexStatic(&_mutex_storage);
+  xSemaphoreTake(_mutex, portMAX_DELAY);
+}
+
+static void cache_unlock (void) {
+  xSemaphoreGive(_mutex);
+}
+
 void flash_nrf5x_event_cb (uint32_t event) {
   if ( _sem ) {
     // Record the result, for consumption by fal_erase or fal_program
@@ -97,7 +111,9 @@ static uint32_t wait_for_async_flash_op_completion(void) {
 //--------------------------------------------------------------------+
 void flash_nrf5x_flush (void)
 {
+  cache_lock();
   flash_cache_flush(&_cache);
+  cache_unlock();
 }
 
 int flash_nrf5x_write (uint32_t dst, void const * src, uint32_t len)
@@ -108,17 +124,29 @@ int flash_nrf5x_write (uint32_t dst, void const * src, uint32_t len)
   // Bootloader region
   VERIFY(dst < BOOTLOADER_ADDR, -1);
 
-  return flash_cache_write(&_cache, dst, src, len);
+  cache_lock();
+  int const count = flash_cache_write(&_cache, dst, src, len);
+  cache_unlock();
+
+  return count;
 }
 
 int flash_nrf5x_read (void* dst, uint32_t src, uint32_t len)
 {
-  return flash_cache_read(&_cache, dst, src, len);
+  cache_lock();
+  int const count = flash_cache_read(&_cache, dst, src, len);
+  cache_unlock();
+
+  return count;
 }
 
 bool flash_nrf5x_erase(uint32_t addr)
 {
-  return fal_erase(addr);
+  cache_lock();
+  bool const ok = fal_erase(addr);
+  cache_unlock();
+
+  return ok;
 }
 
 //--------------------------------------------------------------------+

@@ -32,8 +32,14 @@ class InternalFileSystem : public Adafruit_LittleFS
   public:
     InternalFileSystem(void);
 
+    // Another region of internal flash: whole pages that the linker script keeps out of the sketch
+    InternalFileSystem(uint32_t flash_addr, uint32_t flash_size);
+
     // overwrite to also perform low level format (sector erase of whole flash region)
     bool begin(void);
+
+  private:
+    struct lfs_config _config;
 };
 
 extern InternalFileSystem InternalFS;

@@ -38,16 +38,15 @@
 // LFS Disk IO
 //--------------------------------------------------------------------+
 
-static inline uint32_t lba2addr(uint32_t block)
+// context holds the address of the region
+static inline uint32_t lba2addr(const struct lfs_config *c, uint32_t block)
 {
-  return ((uint32_t) LFS_FLASH_ADDR) + block * LFS_BLOCK_SIZE;
+  return ((uint32_t) c->context) + block * LFS_BLOCK_SIZE;
 }
 
 static int _internal_flash_read (const struct lfs_config *c, lfs_block_t block, lfs_off_t off, void *buffer, lfs_size_t size)
 {
-  (void) c;
-
-  uint32_t addr = lba2addr(block) + off;
+  uint32_t addr = lba2addr(c, block) + off;
   VERIFY( flash_nrf5x_read(buffer, addr, size) > 0, -1);
 
   return 0;
@@ -58,9 +57,7 @@ static int _internal_flash_read (const struct lfs_config *c, lfs_block_t block, 
 // May return LFS_ERR_CORRUPT if the block should be considered bad.
 static int _internal_flash_prog (const struct lfs_config *c, lfs_block_t block, lfs_off_t off, const void *buffer, lfs_size_t size)
 {
-  (void) c;
-
-  uint32_t addr = lba2addr(block) + off;
+  uint32_t addr = lba2addr(c, block) + off;
   VERIFY( flash_nrf5x_write(addr, buffer, size), -1)
 
   return 0;
@@ -72,15 +69,12 @@ static int _internal_flash_prog (const struct lfs_config *c, lfs_block_t block, 
 // May return LFS_ERR_CORRUPT if the block should be considered bad.
 static int _internal_flash_erase (const struct lfs_config *c, lfs_block_t block)
 {
-  (void) c;
-
-  uint32_t addr = lba2addr(block);
+  uint32_t addr = lba2addr(c, block);
 
   // implement as write 0xff to whole block address
-  for(int i=0; i <LFS_BLOCK_SIZE; i++)
-  {
-    flash_nrf5x_write8(addr + i, 0xFF);
-  }
+  uint8_t blank[LFS_BLOCK_SIZE];
+  memset(blank, 0xFF, sizeof(blank));
+  VERIFY( flash_nrf5x_write(addr, blank, sizeof(blank)), -1)
 
   // flash_nrf5x_flush();
 
@@ -97,27 +91,6 @@ static int _internal_flash_sync (const struct lfs_config *c)
 }
 
 
-static struct lfs_config _InternalFSConfig =
-{
-  .context = NULL,
-
-  .read = _internal_flash_read,
-  .prog = _internal_flash_prog,
-  .erase = _internal_flash_erase,
-  .sync = _internal_flash_sync,
-
-  .read_size = LFS_BLOCK_SIZE,
-  .prog_size = LFS_BLOCK_SIZE,
-  .block_size = LFS_BLOCK_SIZE,
-  .block_count = LFS_FLASH_TOTAL_SIZE / LFS_BLOCK_SIZE,
-  .lookahead = 128,
-
-  .read_buffer = NULL,
-  .prog_buffer = NULL,
-  .lookahead_buffer = NULL,
-  .file_buffer = NULL
-};
-
 InternalFileSystem InternalFS;
 
 //--------------------------------------------------------------------+
@@ -125,9 +98,28 @@ InternalFileSystem InternalFS;
 //--------------------------------------------------------------------+
 
 InternalFileSystem::InternalFileSystem(void)
-  : Adafruit_LittleFS(&_InternalFSConfig)
+  : InternalFileSystem(LFS_FLASH_ADDR, LFS_FLASH_TOTAL_SIZE)
 {
 
+}
+
+InternalFileSystem::InternalFileSystem(uint32_t flash_addr, uint32_t flash_size)
+  : Adafruit_LittleFS(&_config)
+{
+  varclr(&_config);
+
+  _config.context = (void*) flash_addr;
+
+  _config.read = _internal_flash_read;
+  _config.prog = _internal_flash_prog;
+  _config.erase = _internal_flash_erase;
+  _config.sync = _internal_flash_sync;
+
+  _config.read_size = LFS_BLOCK_SIZE;
+  _config.prog_size = LFS_BLOCK_SIZE;
+  _config.block_size = LFS_BLOCK_SIZE;
+  _config.block_count = flash_size / LFS_BLOCK_SIZE;
+  _config.lookahead = 128;
 }
 
 bool InternalFileSystem::begin(void)
@@ -136,7 +128,10 @@ bool InternalFileSystem::begin(void)
   if ( !Adafruit_LittleFS::begin() )
   {
     // Erase all sectors of internal flash region for Filesystem.
-    for ( uint32_t addr = LFS_FLASH_ADDR; addr < LFS_FLASH_ADDR + LFS_FLASH_TOTAL_SIZE; addr += FLASH_NRF52_PAGE_SIZE )
+    uint32_t const start = lba2addr(&_config, 0);
+    uint32_t const end   = lba2addr(&_config, _config.block_count);
+
+    for ( uint32_t addr = start; addr < end; addr += FLASH_NRF52_PAGE_SIZE )
     {
       VERIFY( flash_nrf5x_erase(addr) );
     }
